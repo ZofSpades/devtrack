@@ -251,12 +251,9 @@ export async function GET(request: Request) {
 
   if (process.env.GROQ_API_KEY) {
     const quota = await checkAiQuota(session.githubId);
-    if (quota) {
-      console.warn(
-        `[personality] AI quota check returned ${quota.status} — falling back to rule-based report`
-      );
-    } else {
-      try {
+    if (quota) return quota;
+
+    try {
         const prompt = personalityReportPrompt({
           workingStyle: dimensions.workingStyle,
           commitPattern: dimensions.commitPattern,
@@ -306,12 +303,11 @@ export async function GET(request: Request) {
         } else {
           console.error("Groq API error", groqRes.status, await groqRes.text());
         }
-      } catch (err) {
-        console.error(
-          "Groq API error — falling back to rule-based report",
-          err
-        );
-      }
+    } catch (err) {
+      console.error(
+        "Groq API error — falling back to rule-based report",
+        err
+      );
     }
   }
 

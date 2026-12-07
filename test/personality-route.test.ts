@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => {
     upsert: vi.fn(),
     metrics: vi.fn(),
     fetch: vi.fn(),
+    checkAiQuota: vi.fn(),
     InsightMetricsUnavailableError,
   };
 });
@@ -21,6 +22,7 @@ vi.mock("@/lib/server-session", () => ({
 }));
 vi.mock("@/lib/auth", () => ({ authOptions: {} }));
 vi.mock("@/lib/resolve-user", () => ({ resolveAppUser: mocks.resolveAppUser }));
+vi.mock("@/lib/ai-quota", () => ({ checkAiQuota: mocks.checkAiQuota }));
 vi.mock("@/lib/insight-metrics", () => ({
   loadInsightMetrics: mocks.metrics,
   InsightMetricsUnavailableError: mocks.InsightMetricsUnavailableError,
@@ -62,6 +64,7 @@ describe("GET /api/personality — metric loading", () => {
     // Unique user per test so the in-memory rate limiter never interferes.
     mocks.resolveAppUser.mockResolvedValue({ id: `user-${counter}` });
     mocks.upsert.mockResolvedValue({ error: null });
+    mocks.checkAiQuota.mockResolvedValue(null);
   });
 
   it("loads metrics in-process and never fetches its own API routes", async () => {
@@ -209,6 +212,7 @@ describe("GET /api/personality — AI report", () => {
     });
     mocks.resolveAppUser.mockResolvedValue({ id: `user-${counter}` });
     mocks.upsert.mockResolvedValue({ error: null });
+    mocks.checkAiQuota.mockResolvedValue(null);
     mocks.metrics.mockResolvedValue([
       { data: { "2026-01-01": 3 }, timeBlocks: { night: 3 } },
       { open: 0, merged: 2, avgReviewHours: 24 },
@@ -242,6 +246,26 @@ describe("GET /api/personality — AI report", () => {
     expect(res.status).toBe(200);
     expect(body.data.source).toBe("fallback");
   });
+
+  it("returns 429 when AI quota is exhausted, not a fallback report", async () => {
+    mocks.checkAiQuota.mockResolvedValueOnce(
+      Response.json(
+        { error: "AI usage limit reached. Please try again later." },
+        { status: 429, headers: { "Retry-After": "3600" } }
+      )
+    );
+    const { GET } = await import("@/app/api/personality/route");
+    const res = await GET(request());
+
+    expect(res.status).toBe(429);
+    expect(res.headers.get("Retry-After")).toBe("3600");
+    const body = await res.json();
+    expect(body.error).toBe("AI usage limit reached. Please try again later.");
+    // Should not cache a fallback report when quota is exhausted
+    expect(mocks.upsert).not.toHaveBeenCalled();
+    // Should not call Groq when quota is exhausted
+    expect(mocks.fetch).not.toHaveBeenCalled();
+  });
 });
 
 describe("GET /api/personality — Groq output cut off at max_tokens", () => {
@@ -268,6 +292,7 @@ describe("GET /api/personality — Groq output cut off at max_tokens", () => {
     });
     mocks.resolveAppUser.mockResolvedValue({ id: `user-${counter}` });
     mocks.upsert.mockResolvedValue({ error: null });
+    mocks.checkAiQuota.mockResolvedValue(null);
     mocks.metrics.mockResolvedValue([
       {
         data: { "2026-01-01": 3 },
